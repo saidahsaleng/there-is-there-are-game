@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Grammar Tilt! - There is/are & Quantifiers</title>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka+One&family=Quicksand:wght@500;700&display=swap" rel="stylesheet">
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_landmarker@0.10.3/face_landmarker.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.1.0/drawing_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --primary: #4cc9f0;
+            --secondary: #4895ef;
+            --accent: #f72585;
+            --correct: #4caf50;
+            --wrong: #ff5252;
+            --bg: #f0f9ff;
+        }
+
+        body {
+            font-family: 'Quicksand', sans-serif;
+            background-color: var(--bg);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow: hidden;
+            height: 100vh;
+        }
+
+        /* --- UI Layout --- */
+        #game-container {
+            width: 90%;
+            max-width: 800px;
+            text-align: center;
+            margin-top: 20px;
+            padding: 20px;
+            background: white;
+            border-radius: 30px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            position: relative;
+        }
+
+        h1 { font-family: 'Fredoka One', cursive; color: var(--secondary); margin-bottom: 10px; }
+        
+        #stats { display: flex; justify-content: space-around; font-size: 1.2rem; font-weight: bold; color: #555; }
+
+        /* --- Question & Buttons --- */
+        #question-box {
+            font-size: 2rem;
+            margin: 40px 0;
+            min-height: 80px;
+            color: #333;
+        }
+
+        .choices-container {
+            display: flex;
+            justify-content: center;
+            gap: 40px;
+            margin-bottom: 20px;
+        }
+
+        .choice-btn {
+            padding: 20px 40px;
+            font-size: 1.8rem;
+            border: 4px solid #ddd;
+            border-radius: 20px;
+            background: white;
+            transition: all 0.2s;
+            width: 150px;
+            font-family: 'Fredoka One', cursive;
+        }
+
+        .choice-btn.active {
+            transform: scale(1.1);
+            border-color: var(--primary);
+            background-color: #e0f4ff;
+            box-shadow: 0 0 20px rgba(76, 201, 240, 0.5);
+        }
+
+        /* --- Camera Preview --- */
+        #video-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            width: 160px;
+            height: 120px;
+            border-radius: 15px;
+            overflow: hidden;
+            border: 4px solid white;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+            background: #333;
+        }
+        #webcam { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+        #tilt-guide {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            color: white; font-weight: bold; font-size: 0.8rem;
+            text-shadow: 1px 1px 2px black;
+            pointer-events: none;
+        }
+
+        /* --- Feedback Overlay --- */
+        #feedback {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 5rem;
+            display: none;
+            z-index: 10;
+        }
+
+        /* --- Results Screen --- */
+        #overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255,255,255,0.95);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+        .btn-restart {
+            padding: 15px 30px;
+            font-size: 1.5rem;
+            background: var(--secondary);
+            color: white;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            font-family: 'Fredoka One';
+        }
+
+        .keyboard-hint {
+            margin-top: 15px;
+            font-size: 0.9rem;
+            color: #888;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <h1>Grammar Tilt!</h1>
+        <div id="stats">
+            <span>Question: <span id="q-num">1</span>/10</span>
+            <span>Score: <span id="score">0</span></span>
+        </div>
+
+        <div id="question-box">Loading game...</div>
+
+        <div class="choices-container">
+            <button id="btn-left" class="choice-btn">LEFT</button>
+            <button id="btn-right" class="choice-btn">RIGHT</button>
+        </div>
+
+        <div id="feedback"></div>
+        <p class="keyboard-hint">Tilt head LEFT/RIGHT or use Arrow Keys to select!</p>
+    </div>
+
+    <div id="video-container">
+        <video id="webcam" autoplay playsinline></video>
+        <div id="tilt-guide">|</div>
+    </div>
+
+    <div id="overlay">
+        <h2 id="result-msg">Great Job!</h2>
+        <p id="final-score" style="font-size: 2rem;"></p>
+        <button class="btn-restart" onclick="resetGame()">Play Again</button>
+    </div>
+
+    <script>
+        // --- 1. Question Bank ---
+        const questionBank = [
+            { q: "_____ a cat on the sofa.", options: ["There is", "There are"], correct: 0 },
+            { q: "There _____ two apples in the basket.", options: ["is", "are"], correct: 1 },
+            { q: "Is there _____ milk in the fridge?", options: ["some", "any"], correct: 1 },
+            { q: "There aren't _____ chairs in the room.", options: ["any", "some"], correct: 0 },
+            { q: "There is ___ apple on the table.", options: ["a", "an"], correct: 1 },
+            { q: "There are ___ books on the desk.", options: ["some", "any"], correct: 0 },
+            { q: "There isn’t ___ water in the bottle.", options: ["any", "some"], correct: 0 },
+            { q: "Is there ___ elephant in the zoo?", options: ["a", "an"], correct: 1 },
+            { q: "There _____ some juice in the glass.", options: ["is", "are"], correct: 0 },
+            { q: "_____ there any students in the hall?", options: ["Is", "Are"], correct: 1 },
+            { q: "I have ___ orange in my bag.", options: ["a", "an"], correct: 1 },
+            { q: "There are ___ trees in the park.", options: ["some", "any"], correct: 0 },
+            { q: "There _____ a big dog outside.", options: ["is", "are"], correct: 0 },
+            { q: "Are there _____ cookies left?", options: ["some", "any"], correct: 1 },
+            { q: "There is ___ uniform on the bed.", options: ["a", "an"], correct: 0 }, // Tricky 'u'
+            { q: "There isn't ___ sugar in my tea.", options: ["any", "some"], correct: 0 },
+            { q: "There _____ a lot of toys here.", options: ["is", "are"], correct: 1 },
+            { q: "Is there ___ umbrella near the door?", options: ["a", "an"], correct: 1 },
+            { q: "There are ___ kids playing football.", options: ["some", "any"], correct: 0 },
+            { q: "_____ there any bread?", options: ["Is", "Are"], correct: 0 }
+        ];
+
+        // --- 2. Game State ---
+        let currentQuestions = [];
+        let currentIndex = 0;
+        let score = 0;
+        let canAnswer = true;
+        let selectionTimer = null;
+        let lastSelection = null; // 'left', 'right', or null
+
+        // --- 3. AI & Webcam Logic ---
+        const videoElement = document.getElementById('webcam');
+        let faceLandmarker;
+        let webcamRunning = false;
+
+        async function setupFaceDetection() {
+            const filesetResolver = await FilesetResolver.forVisionTasks(
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
+            );
+            faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
+                baseOptions: { modelAssetPath: `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task` },
+                runningMode: "VIDEO",
+                numFaces: 1
+            });
+            startCamera();
+        }
+
+        function startCamera() {
+            navigator.mediaDevices.getUserMedia({ video: true }).then((stream) => {
+                videoElement.srcObject = stream;
+                videoElement.addEventListener("loadeddata", predictWebcam);
+            }).catch(err => {
+                console.log("Webcam denied, using keyboard mode.");
+                document.getElementById('tilt-guide').innerText = "Keyboard Mode";
+            });
+        }
+
+        async function predictWebcam() {
+            if (faceLandmarker) {
+                const startTimeMs = Date.now();
+                const results = faceLandmarker.detectForVideo(videoElement, startTimeMs);
+                
+                if (results.faceLandmarks && results.faceLandmarks.length > 0) {
+                    const landmarks = results.faceLandmarks[0];
+                    // Calculate tilt using eyes (points 33 and 263)
+                    const leftEye = landmarks[33];
+                    const rightEye = landmarks[263];
+                    const tilt = (rightEye.y - leftEye.y) * 100; // Multiplied for sensitivity
+
+                    // UI Feedback for tilt
+                    if (tilt > 1.5) handleTilt('right');
+                    else if (tilt < -1.5) handleTilt('left');
+                    else handleTilt(null);
+                }
+            }
+            window.requestAnimationFrame(predictWebcam);
+        }
+
+        // --- 4. Game Logic Functions ---
+        function initGame() {
+            // Pick 10 random questions
+            currentQuestions = [...questionBank].sort(() => 0.5 - Math.random()).slice(0, 10);
+            currentIndex = 0;
+            score = 0;
+            updateUI();
+        }
+
+        function updateUI() {
+            const q = currentQuestions[currentIndex];
+            document.getElementById('q-num').innerText = currentIndex + 1;
+            document.getElementById('score').innerText = score;
+            document.getElementById('question-box').innerText = q.q;
+            document.getElementById('btn-left').innerText = q.options[0];
+            document.getElementById('btn-right').innerText = q.options[1];
+            document.getElementById('feedback').style.display = 'none';
+            document.getElementById('btn-left').classList.remove('active');
+            document.getElementById('btn-right').classList.remove('active');
+            canAnswer = true;
+        }
+
+        function handleTilt(direction) {
+            if (!canAnswer) return;
+
+            const leftBtn = document.getElementById('btn-left');
+            const rightBtn = document.getElementById('btn-right');
+
+            // Visual feedback for selection
+            if (direction === 'left') {
+                leftBtn.classList.add('active');
+                rightBtn.classList.remove('active');
+            } else if (direction === 'right') {
+                rightBtn.classList.add('active');
+                leftBtn.classList.remove('active');
+            } else {
+                leftBtn.classList.remove('active');
+                rightBtn.classList.remove('active');
+            }
+
+            // Logic: Confirm selection if held for 1.5 seconds
+            if (direction !== lastSelection) {
+                clearTimeout(selectionTimer);
+                if (direction !== null) {
+                    lastSelection = direction;
+                    selectionTimer = setTimeout(() => {
+                        checkAnswer(direction === 'left' ? 0 : 1);
+                    }, 1500); // 1.5 second hold
+                } else {
+                    lastSelection = null;
+                }
+            }
+        }
+
+        function checkAnswer(index) {
+            if (!canAnswer) return;
+            canAnswer = false;
+            
+            const correct = currentQuestions[currentIndex].correct;
+            const feedbackEl = document.getElementById('feedback');
+            
+            if (index === correct) {
+                score++;
+                feedbackEl.innerText = "✅";
+                playSound(880, 0.2); // High beep
+            } else {
+                feedbackEl.innerText = "❌";
+                playSound(220, 0.3); // Low buzz
+            }
+
+            feedbackEl.style.display = 'block';
+
+            setTimeout(() => {
+                currentIndex++;
+                if (currentIndex < 10) {
+                    updateUI();
+                } else {
+                    showFinalResults();
+                }
+            }, 1500);
+        }
+
+        function showFinalResults() {
+            document.getElementById('overlay').style.display = 'flex';
+            document.getElementById('final-score').innerText = `${score} / 10`;
+            let msg = "";
+            if (score === 10) msg = "Perfect! You're a Grammar Guru! 🌟";
+            else if (score > 7) msg = "Great job! Keep it up! 👍";
+            else msg = "Good effort! Let's practice more! 📚";
+            document.getElementById('result-msg').innerText = msg;
+        }
+
+        function resetGame() {
+            document.getElementById('overlay').style.display = 'none';
+            initGame();
+        }
+
+        // Keyboard Fallback
+        window.addEventListener('keydown', (e) => {
+            if (e.key === "ArrowLeft") checkAnswer(0);
+            if (e.key === "ArrowRight") checkAnswer(1);
+        });
+
+        // Simple Web Audio API Sound Generator
+        function playSound(freq, duration) {
+            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            oscillator.start();
+            oscillator.stop(audioCtx.currentTime + duration);
+        }
+
+        // Start everything
+        setupFaceDetection();
+        initGame();
+
+    </script>
+</body>
+</html>
